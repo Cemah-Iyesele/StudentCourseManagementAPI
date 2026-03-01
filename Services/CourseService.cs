@@ -50,6 +50,7 @@ namespace StudentCourseManagementAPI.Services
                 }
 
                 var course = _mapper.Map<Courses>(payload);
+                course.CourseId = Guid.NewGuid();
                 course.CreatedAt = DateTime.UtcNow;
                 course.UpdatedAt = DateTime.UtcNow;
 
@@ -260,7 +261,7 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var isStudentExist = _appDbContext.Student.FirstOrDefault(s => s.StudentId == payload.StudentId);
+                var isStudentExist = _appDbContext.Student.FirstOrDefaultAsync(s => s.StudentId == payload.StudentId);
 
                 if (isStudentExist == null)
                 {
@@ -270,7 +271,7 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var isCourseExist = _appDbContext.Course.FirstOrDefault(c => c.CourseId == payload.CourseId);
+                var isCourseExist = _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseId == payload.CourseId);
 
                 if (isCourseExist == null)
                 {
@@ -381,7 +382,7 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var isStudentExist = _appDbContext.Student.FirstOrDefault(s => s.StudentId == studentId);
+                var isStudentExist = _appDbContext.Student.FirstOrDefaultAsync(s => s.StudentId == studentId);
 
                 if (isStudentExist == null)
                 {
@@ -391,7 +392,7 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var isCourseExist = _appDbContext.Course.FirstOrDefault(c => c.CourseId == courseId);
+                var isCourseExist = _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseId == courseId);
 
                 if (isCourseExist == null)
                 {

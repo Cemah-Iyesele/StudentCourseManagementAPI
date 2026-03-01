@@ -16,6 +16,7 @@ namespace StudentCourseManagementAPI.DTO
 
     public class CreateCourseDto
     {
+        public Guid CourseId { get; set; }
         public string CourseTitle { get; set; }
         public string CourseDescription { get; set; }
         public string CourseCode { get; set; }
@@ -25,6 +26,7 @@ namespace StudentCourseManagementAPI.DTO
     }
     public class UpdateCourseDto
     {
+        public Guid CourseId { get; set; }
         public string CourseTitle { get; set; }
         public string CourseDescription { get; set; }
         public string CourseCode { get; set; }
