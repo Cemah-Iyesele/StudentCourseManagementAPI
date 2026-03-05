@@ -4,6 +4,7 @@ using StudentCourseManagementAPI.DTO;
 using StudentCourseManagementAPI.Model;
 using StudentCourseManagementAPI.Services.Interface;
 using System.Net;
+using System.Security.Claims;
 
 namespace StudentCourseManagementAPI.Controllers
 {
@@ -20,20 +21,12 @@ namespace StudentCourseManagementAPI.Controllers
             _logger = logger;
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Lecturer, Admin")]
         [HttpPost("CreateCourse")]
         public async Task<IActionResult> CreateCourse([FromBody] CreateCourseDto createCourseDto)
         {
             if (!ModelState.IsValid)
             {
-                var errors = ModelState
-                    .Where(x => x.Value.Errors.Count > 0)
-                    .Select(x => new
-                    {
-                        Field = x.Key,
-                        Errors = x.Value.Errors.Select(e => e.ErrorMessage)
-                    });
-
                 return BadRequest(new ServiceResponse<CreateCourseDto>
                 {
                     Data = null,
@@ -43,8 +36,21 @@ namespace StudentCourseManagementAPI.Controllers
                 });
             }
 
-            var serviceResponse = await _courseService.CreateCourseAsync(createCourseDto);
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
+            if (!Guid.TryParse(userIdClaim, out Guid createdByUserId))
+            {
+                return Unauthorized(new ServiceResponse<CourseDto>
+                {
+                    Data = null,
+                    Message = "Unauthorized. Could not identify user.",
+                    StatusCode = (int)HttpStatusCode.Unauthorized,
+                    IsSuccess = false
+                });
+            }
+
+            var serviceResponse = await _courseService.CreateCourseAsync(createCourseDto, createdByUserId);
+            
             if (!serviceResponse.IsSuccess)
             {
                 return Ok(new ServiceResponse<CourseDto>
@@ -55,11 +61,10 @@ namespace StudentCourseManagementAPI.Controllers
                     IsSuccess = false
                 });
             }
-
             return Ok(serviceResponse);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin, Lecturer")]
         [HttpGet("GetAllCourses")]
         public async Task<IActionResult> GetAllCourses([FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10)
         {
@@ -93,7 +98,7 @@ namespace StudentCourseManagementAPI.Controllers
         }
 
 
-        [Authorize(Roles = "Admin, Student")]
+        [Authorize(Roles = "SuperAdmin, Admin, Lecturer, Student")]
         [HttpGet("GetCourseById/{courseId}")]
         public async Task<IActionResult> GetCourseById(Guid courseId)
         {
@@ -126,7 +131,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin, Lecturer")]
         [HttpPut("UpdateCourse/{courseId}")]
         public async Task<IActionResult> UpdateCourse(Guid courseId, [FromBody] UpdateCourseDto updateCourseDto)
         {
@@ -169,7 +174,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin, Lecturer")]
         [HttpDelete("DeleteCourse/{courseId}")]
         public async Task<IActionResult> DeleteCourse(Guid courseId)
         {
@@ -202,7 +207,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin")]
         [HttpPost("AssignCourse")]
         public async Task<IActionResult> AssignCourse([FromBody] AssignCourseDto assignCourseDto)
         {
@@ -248,7 +253,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin, Student")]
+        [Authorize(Roles = "SuperAdmin, Admin, Student")]
         [HttpGet("ViewStudentCourses/{studentId}")]
         public async Task<IActionResult> ViewStudentCourses(Guid studentId)
         {
@@ -283,7 +288,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin")]
         [HttpDelete("RemoveCourseFromStudent/{studentId}/{courseId}")]
         public async Task<IActionResult> RemoveCourseFromStudent(Guid studentId, Guid courseId)
         {

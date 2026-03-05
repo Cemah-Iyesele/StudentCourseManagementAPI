@@ -25,20 +25,14 @@ namespace StudentCourseManagementAPI.Data
                 .WithMany(c => c.StudentCourse)
                 .HasForeignKey(sc => sc.CourseId);
 
-            //modelBuilder.Entity<Students>()
-            //    .HasOne(s => s.User)
-            //    .WithOne(u => u.Student)
-            //    .HasForeignKey<Students>(s => s.UserId)
-            //    .OnDelete(DeleteBehavior.Cascade);
-
             modelBuilder.Entity<Courses>()
-                .HasOne(c => c.CreatedBy)
+                .HasOne<User>(c => c.CreatedBy)
                 .WithMany(u => u.Courses)
                 .HasForeignKey(c => c.CreatedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<StudentCourses>()
-                .HasOne(sc => sc.AssignedBy)
+                .HasOne<User>(sc => sc.AssignedBy)
                 .WithMany()
                 .HasForeignKey(sc => sc.AssignedByUserId)
                 .OnDelete(DeleteBehavior.NoAction);

@@ -1,8 +1,10 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using StudentCourseManagementAPI.Data;
 using StudentCourseManagementAPI.DTO.AuthDto;
 using StudentCourseManagementAPI.Model;
+using StudentCourseManagementAPI.Profiles;
 using StudentCourseManagementAPI.Services.Interface;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -17,12 +19,16 @@ namespace StudentCourseManagementAPI.Services
         private readonly AppDbContext _appDbContext;
         private readonly ILogger<AuthService> _logger;
         private readonly IConfiguration _configuration;
+        private readonly ITokenBlacklistService _tokenBlacklist;
+        private readonly IPasswordHasher<User> _passwordHasher;
 
-        public AuthService(AppDbContext appDbContext, ILogger<AuthService> logger, IConfiguration config)
+        public AuthService(AppDbContext appDbContext, ILogger<AuthService> logger, IConfiguration config, ITokenBlacklistService tokenBlacklist, IPasswordHasher<User> passwordHasher)
         {
             _appDbContext = appDbContext;
             _logger = logger;
             _configuration = config;
+            _tokenBlacklist = tokenBlacklist;
+            _passwordHasher = passwordHasher;
         }
 
         public async Task<ServiceResponse<LoginResponseDto>> LoginAsync(LoginDto loginDto)
@@ -34,7 +40,7 @@ namespace StudentCourseManagementAPI.Services
                 var user = await _appDbContext.Users
                        .FirstOrDefaultAsync(x => x.Email == loginDto.Email);
 
-                if (user == null || !BCrypt.Net.BCrypt.Verify(loginDto.Password, user.PasswordHash))
+                if (user == null)
                 {
                     serviceResponse.Message = "Invalid email or password.";
                     serviceResponse.StatusCode = (int)HttpStatusCode.Unauthorized;
@@ -42,7 +48,17 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var accessToken = GenerateJwtToken(user);
+                var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, loginDto.Password);
+               
+                if (result == PasswordVerificationResult.Failed)
+                {
+                    serviceResponse.Message = "Invalid email or password.";
+                    serviceResponse.StatusCode = (int)HttpStatusCode.Unauthorized;
+                    serviceResponse.IsSuccess = false;
+                    return serviceResponse;
+                }
+
+                var (accessToken, jti, expiresAt) = GenerateJwtToken(user);
 
                 var refreshToken = GenerateRefreshToken();
                 user.RefreshToken = refreshToken;
@@ -51,12 +67,11 @@ namespace StudentCourseManagementAPI.Services
 
                 var loginResponse = new LoginResponseDto
                 {
-                    Token = accessToken,
+                    AccessToken = accessToken,
                     RefreshToken = refreshToken,
                     Message = "Login successful",
-                    ExpiresAt = DateTime.Now.AddMinutes(
-                        int.TryParse(_configuration["Jwt:TokenExpirationInMinutes"], out int expiry)? expiry : 15),
-                    Role = user.Role ?? "Student",
+                    ExpiresAt = expiresAt,
+                    Role = user.Role
                 };
 
                 serviceResponse.Data = loginResponse;
@@ -74,76 +89,112 @@ namespace StudentCourseManagementAPI.Services
             return serviceResponse;
         }
 
-        public async Task<ServiceResponse<RegisterDto>> RegisterAsync(RegisterDto registerDto)
+        public async Task<ServiceResponse<RegisterResponseDto>> RegisterAsync(RegisterDto registerDto)
         {
-            var response = new ServiceResponse<RegisterDto>();
+            var serviceResponse = new ServiceResponse<RegisterResponseDto>();
 
             try
             {
                 if (registerDto.Password != registerDto.ConfirmPassword)
                 {
-                    response.Message = "Passwords do not match.";
-                    response.StatusCode = (int)HttpStatusCode.BadRequest;
-                    response.IsSuccess = false;
-                    return response;
+                    serviceResponse.Message = "Passwords do not match.";
+                    serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
+                    serviceResponse.IsSuccess = false;
+                    return serviceResponse;
                 }
 
-                var isUserExist = await _appDbContext.Users.FirstOrDefaultAsync(u => u.Email == registerDto.Email);
+                var isUserExist = await _appDbContext.Users
+                                                     .FirstOrDefaultAsync(u => u.Email == registerDto.Email);
                 if (isUserExist != null)
                 {
-                    response.Message = "Email already registered.";
-                    response.StatusCode = (int)HttpStatusCode.BadRequest;
-                    response.IsSuccess = false;
-                    return response;
+                    serviceResponse.Message = "Email already registered.";
+                    serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
+                    serviceResponse.IsSuccess = false;
+                    return serviceResponse;
                 }
 
-                var user = new User
-                {
-                    FirstName = registerDto.FirstName,
-                    LastName = registerDto.LastName,
-                    PhoneNo = registerDto.PhoneNo,
-                    Email = registerDto.Email,
-                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(registerDto.Password),
-                    Role = registerDto.Role,
-                   };
+                var user = UserMapper.ToEntity(registerDto);
+
+                user.PasswordHash = _passwordHasher.HashPassword(user, registerDto.Password);
 
                 await _appDbContext.Users.AddAsync(user);
                 await _appDbContext.SaveChangesAsync();
 
-                response.Message = "User registered successfully. Please log in.";
-                response.StatusCode = (int)HttpStatusCode.Created;
-                response.IsSuccess = true;
+                var registerResponse = UserMapper.ToRegisterResponse(user);
+
+                serviceResponse.Data = registerResponse;
+                serviceResponse.Message = "User registered successfully. Please log in.";
+                serviceResponse.StatusCode = (int)HttpStatusCode.Created;
+                serviceResponse.IsSuccess = true;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Registration failed!");
-                response.Message = "Internal Server Error.";
-                response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                response.IsSuccess = false;
+                serviceResponse.Message = "Internal Server Error.";
+                serviceResponse.StatusCode = (int)HttpStatusCode.InternalServerError;
+                serviceResponse.IsSuccess = false;
             }
 
-            return response;
+            return serviceResponse;
+        }
+
+        public async Task<ServiceResponse<UpdateProfileDto>> UpdateUserAsync(Guid userId, UpdateProfileDto updateProfileDto)
+        {
+            var serviceResponse = new ServiceResponse<UpdateProfileDto>();
+
+            try
+            {
+                var user = await _appDbContext.Users
+                            .FirstOrDefaultAsync(u => u.UserId ==userId);
+
+                if (user == null)
+                {
+                    serviceResponse.Message = "User not found.";
+                    serviceResponse.StatusCode = (int)HttpStatusCode.NotFound;
+                    serviceResponse.IsSuccess = false;
+                    return serviceResponse;
+
+                }
+
+                UserMapper.UpdateEntity(user, updateProfileDto);
+
+                await _appDbContext.SaveChangesAsync();
+
+                serviceResponse.Data = updateProfileDto;
+                serviceResponse.Message = "Profile updated successfully.";
+                serviceResponse.StatusCode = (int)HttpStatusCode.OK;
+                serviceResponse.IsSuccess = true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating user profile.");
+                serviceResponse.Message = "Internal Server Error.";
+                serviceResponse.StatusCode = (int) HttpStatusCode.InternalServerError;
+                serviceResponse.IsSuccess = false;
+            }
+
+            return serviceResponse;
         }
 
         public async Task<ServiceResponse<RefreshTokenResponseDto>> RefreshTokenAsync(RefreshTokenDto refreshDto)
         {
-            var servoceResponse = new ServiceResponse<RefreshTokenResponseDto>();
+            var serviceResponse = new ServiceResponse<RefreshTokenResponseDto>();
 
             try
             {
                  var user = await _appDbContext.Users
                             .FirstOrDefaultAsync(u => u.RefreshToken == refreshDto.RefreshToken &&
-                                                 u.RefreshTokenExpiry > DateTime.UtcNow);
+                                                 u.RefreshTokenExpiry >= DateTime.UtcNow);
 
                 if (user == null)
                 {
-                    servoceResponse.Message = "Invalid or expired refresh token.";
-                    servoceResponse.StatusCode = (int)HttpStatusCode.Unauthorized;
-                    servoceResponse.IsSuccess = false;
-                    return servoceResponse;
+                    serviceResponse.Message = "Invalid or expired refresh token.";
+                    serviceResponse.StatusCode = (int)HttpStatusCode.Unauthorized;
+                    serviceResponse.IsSuccess = false;
+                    return serviceResponse;
                 }
 
-                var newAccessToken = GenerateJwtToken(user);
+                var (newAccessToken, _, expiresAt) = GenerateJwtToken(user);
 
                 var newRefreshToken = GenerateRefreshToken();
                 user.RefreshToken = newRefreshToken;
@@ -154,23 +205,23 @@ namespace StudentCourseManagementAPI.Services
                 {
                     AccessToken = newAccessToken,
                     RefreshToken = newRefreshToken,
-                    ExpiresAt = DateTime.UtcNow.AddMinutes(60)
+                    ExpiresAt = DateTime.UtcNow.AddMinutes(15)
                 };
 
-                servoceResponse.Data = refreshResponse;
-                servoceResponse.Message = "Token refreshed successfully.";
-                servoceResponse.StatusCode = (int)HttpStatusCode.OK;
-                servoceResponse.IsSuccess = true;
+                serviceResponse.Data = refreshResponse;
+                serviceResponse.Message = "Token refreshed successfully.";
+                serviceResponse.StatusCode = (int)HttpStatusCode.OK;
+                serviceResponse.IsSuccess = true;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Refresh token failed");
-                servoceResponse.Message = "Internal Server Error.";
-                servoceResponse.StatusCode = (int)HttpStatusCode.InternalServerError;
-                servoceResponse.IsSuccess = false;
+                serviceResponse.Message = "Internal Server Error.";
+                serviceResponse.StatusCode = (int)HttpStatusCode.InternalServerError;
+                serviceResponse.IsSuccess = false;
             }
 
-            return servoceResponse;
+            return serviceResponse;
         }
 
         public async Task<ServiceResponse<LogoutDto>> LogoutAsync(LogoutDto logoutDto)
@@ -179,11 +230,32 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                var user = await _appDbContext.Users.FirstOrDefaultAsync(u => u.RefreshToken == logoutDto.RefreshToken);
+                //blacklisting token so it can't be used anymore after refresh or logout
+                if (!string.IsNullOrEmpty(logoutDto.AccessToken))
+                {
+                    var handler = new JwtSecurityTokenHandler();
+
+                    if (handler.CanReadToken(logoutDto.AccessToken))
+                    {
+                        var jwt = handler.ReadJwtToken(logoutDto.AccessToken);
+                        var jti = jwt.Id;
+                        var expiresAt = jwt.ValidTo;
+
+                        if (!string.IsNullOrEmpty(jti))
+                        {
+                            _tokenBlacklist.RevokeToken(jti, expiresAt);
+                            _logger.LogInformation("Access token {Jti} blacklisted on logout.", jti);
+                        }
+                    }
+                }
+
+                var user = await _appDbContext.Users
+                                 .FirstOrDefaultAsync(u => u.RefreshToken == logoutDto.RefreshToken);
 
                 if (user != null)
                 {
                     user.RefreshToken = null;
+                    user.RefreshTokenExpiry = null;
                     await _appDbContext.SaveChangesAsync();
                 }
 
@@ -201,14 +273,20 @@ namespace StudentCourseManagementAPI.Services
             return serviceResponse;
         }
 
-        private string GenerateJwtToken(User user)
+        private (string token, string jti, DateTime expiresAt) GenerateJwtToken(User user)
         {
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]));
+            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]!));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+
+            var jti = Guid.NewGuid().ToString(); 
+
+            var expiresAt = DateTime.UtcNow.AddMinutes(
+                int.TryParse(_configuration["Jwt:TokenExpirationInMinutes"], out int expiry) ? expiry : 15);
 
             var claims = new[]
             {
-                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                new Claim(JwtRegisteredClaimNames.Jti, jti),  
+                new Claim(ClaimTypes.NameIdentifier, user.UserId.ToString()),
                 new Claim(ClaimTypes.Email, user.Email),
                 new Claim(ClaimTypes.Role, user.Role ?? "Student")
             };
@@ -217,12 +295,12 @@ namespace StudentCourseManagementAPI.Services
                 issuer: _configuration["Jwt:Issuer"],
                 audience: _configuration["Jwt:Audience"],
                 claims: claims,
-                expires: DateTime.Now.AddMinutes(
-                    int.TryParse(_configuration["Jwt:TokenExpirationInMinutes"], out int expiry) ? expiry : 15),
+                expires: expiresAt,
                 signingCredentials: creds);
 
-            return new JwtSecurityTokenHandler().WriteToken(token);
+            return (new JwtSecurityTokenHandler().WriteToken(token), jti, expiresAt);
         }
+
         private string GenerateRefreshToken()
         {
             var randomNumber = new byte[32];

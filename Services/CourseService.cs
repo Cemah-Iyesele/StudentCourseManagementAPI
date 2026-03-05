@@ -5,6 +5,7 @@ using StudentCourseManagementAPI.Data;
 using StudentCourseManagementAPI.DTO;
 using StudentCourseManagementAPI.Model;
 using StudentCourseManagementAPI.Services.Interface;
+using StudentCourseManagementAPI.Profiles;
 using System.Net;
 
 namespace StudentCourseManagementAPI.Services
@@ -12,34 +13,26 @@ namespace StudentCourseManagementAPI.Services
     public class CourseService : ICourseService
     {
         private readonly AppDbContext _appDbContext;
-        private readonly IMapper _mapper;
+
         private readonly ILogger<CourseService> _logger;
         private readonly IMemoryCache _cache;
 
-        public CourseService(AppDbContext appDbContext, IMapper mapper, ILogger<CourseService> logger, IMemoryCache cache)
+        public CourseService(AppDbContext appDbContext, ILogger<CourseService> logger, IMemoryCache cache)
 
         {
             _appDbContext = appDbContext;
-            _mapper = mapper;
             _logger = logger;
             _cache = cache;
         }
 
-        public async Task<ServiceResponse<CourseDto>> CreateCourseAsync(CreateCourseDto payload)
+        public async Task<ServiceResponse<CourseDto>> CreateCourseAsync(CreateCourseDto payload, Guid createdByUserId)
         {
             var serviceResponse = new ServiceResponse<CourseDto>();
 
             try
             {
-                if (string.IsNullOrWhiteSpace(payload.CourseCode) ||
-                    string.IsNullOrWhiteSpace(payload.CourseTitle))
-                {
-                    serviceResponse.Message = "CourseCode and CourseTitle are required.";
-                    serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
-                    serviceResponse.IsSuccess = false;
-                    return serviceResponse;
-                }
-                var isCourseExists = await _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseCode == payload.CourseCode);
+                 var isCourseExists = await _appDbContext.Course
+                                .FirstOrDefaultAsync(c => c.CourseCode == payload.CourseCode);
 
                 if (isCourseExists != null)
                 {
@@ -49,17 +42,12 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var course = _mapper.Map<Courses>(payload);
-                course.CourseId = Guid.NewGuid();
-                course.CreatedAt = DateTime.UtcNow;
-                course.UpdatedAt = DateTime.UtcNow;
+                var course = CourseMapper.ToEntity(payload, createdByUserId);
 
                 await _appDbContext.Course.AddAsync(course);
                 await _appDbContext.SaveChangesAsync();
 
-                var courseDto = _mapper.Map<CourseDto>(course);
-
-                serviceResponse.Data = courseDto;
+                serviceResponse.Data = CourseMapper.ToDto(course);
                 serviceResponse.Message = "Course created successfully";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -91,26 +79,24 @@ namespace StudentCourseManagementAPI.Services
                 var totalCount = await _appDbContext.Course.CountAsync();
 
                 var courses = await _appDbContext.Course
+                    .Include(c => c.CreatedBy)
                     .AsNoTracking()
+                    .OrderBy(c => c.CourseTitle)
                     .Skip((pageNumber - 1) * pageSize)
                     .Take(pageSize)
                     .ToListAsync();
 
                 if (courses.Count == 0)
                 {
-                    serviceResponse.Data = null;
                     serviceResponse.Message = "No courses found.";
                     serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
                     serviceResponse.IsSuccess = false;
                     return serviceResponse;
                 }
 
-
-                var courseDtos = _mapper.Map<List<CourseDto>>(courses);
-
                 var result = new PaginatedResult<CourseDto>
                 {
-                    Items = courseDtos,
+                    Items = courses.Select(c => CourseMapper.ToDto(c)).ToList(),
                     PageSize = pageSize,
                     PageNumber = pageNumber,
                     TotalCount = totalCount
@@ -140,7 +126,11 @@ namespace StudentCourseManagementAPI.Services
             var serviceResponse = new ServiceResponse<CourseDto>();
             try
             {
-                var course = await _appDbContext.Course.AsNoTracking().FirstOrDefaultAsync(c => c.CourseId == courseId);
+                var course = await _appDbContext.Course
+                    .Include(c => c.CreatedBy)
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.CourseId == courseId);
+
                 if (course == null)
                 {
                     serviceResponse.Data = null;
@@ -149,7 +139,8 @@ namespace StudentCourseManagementAPI.Services
                     serviceResponse.IsSuccess = false;
                     return serviceResponse;
                 }
-                var courseDto = _mapper.Map<CourseDto>(course);
+
+                var courseDto = CourseMapper.ToDto(course);
                 serviceResponse.Data = courseDto;
                 serviceResponse.Message = "Course retrieved successfully";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
@@ -172,7 +163,8 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                var course = await _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseId == courseId);
+                var course = await _appDbContext.Course
+                                .FirstOrDefaultAsync(c => c.CourseId == courseId);
 
                 if (course == null)
                 {
@@ -183,14 +175,10 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                _mapper.Map(payload, course);
-                course.UpdatedAt = DateTime.UtcNow;
-
+                CourseMapper.UpdateEntity(course, payload);
                 await _appDbContext.SaveChangesAsync();
 
-                var courseDto = _mapper.Map<CourseDto>(course);
-
-                serviceResponse.Data = courseDto;
+                serviceResponse.Data = CourseMapper.ToDto(course);
                 serviceResponse.Message = "Course record updated successfully.";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -214,22 +202,21 @@ namespace StudentCourseManagementAPI.Services
             try
             {
                
-                var course = await _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseId == courseId);
+                var course = await _appDbContext.Course
+                                .FirstOrDefaultAsync(c => c.CourseId == courseId);
+
                 if (course == null)
                 {
-                    serviceResponse.Data = null;
                     serviceResponse.Message = "Course not found.";
                     serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
                     serviceResponse.IsSuccess = false;
                     return serviceResponse;
                 }
 
-                var courseDto = _mapper.Map<CourseDto>(course);
-
-                _appDbContext.Course.Remove(course);
+                course.IsDeleted = true;
+                course.UpdatedAt = DateTime.UtcNow;
                 await _appDbContext.SaveChangesAsync();
 
-                serviceResponse.Data = courseDto;
                 serviceResponse.Message = "Course deleted successfully";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -238,7 +225,6 @@ namespace StudentCourseManagementAPI.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error deleting course.");
-                serviceResponse.Data = null;
                 serviceResponse.Message = "Internal Server Error.";
                 serviceResponse.StatusCode = (int)HttpStatusCode.InternalServerError;
                 serviceResponse.IsSuccess = false;
@@ -252,16 +238,8 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                if (payload.StudentId == Guid.Empty || 
-                    payload.CourseId == Guid.Empty)
-                {
-                    serviceResponse.Message = "StudentId and CourseId are required.";
-                    serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
-                    serviceResponse.IsSuccess = false;
-                    return serviceResponse;
-                }
-
-                var isStudentExist = _appDbContext.Student.FirstOrDefaultAsync(s => s.StudentId == payload.StudentId);
+                var isStudentExist =  await _appDbContext.Student
+                            .FirstOrDefaultAsync(s => s.StudentId == payload.StudentId);
 
                 if (isStudentExist == null)
                 {
@@ -271,7 +249,8 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var isCourseExist = _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseId == payload.CourseId);
+                var isCourseExist = await _appDbContext.Course
+                            .FirstOrDefaultAsync(c => c.CourseId == payload.CourseId);
 
                 if (isCourseExist == null)
                 {
@@ -281,7 +260,8 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var alreadyEnrolled = await _appDbContext.StudentCourse.AnyAsync(sc => sc.StudentId == payload.StudentId && sc.CourseId == payload.CourseId);
+                var alreadyEnrolled = await _appDbContext.StudentCourse
+                            .AnyAsync(sc => sc.StudentId == payload.StudentId && sc.CourseId == payload.CourseId);
 
                 if (alreadyEnrolled)
                 {
@@ -295,15 +275,12 @@ namespace StudentCourseManagementAPI.Services
                 {
                     StudentId = payload.StudentId,
                     CourseId = payload.CourseId,
-                    EnrolledAt = DateTime.UtcNow
+                    AssignedAt = DateTime.UtcNow
                 };
 
                 await _appDbContext.StudentCourse.AddAsync(enrollment);
                 await _appDbContext.SaveChangesAsync();
 
-                var enrollmentDto = _mapper.Map<StudentCourseDto>(enrollment);
-
-                serviceResponse.Data = enrollmentDto;
                 serviceResponse.Message = "Course assigned to student successfully";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -325,7 +302,8 @@ namespace StudentCourseManagementAPI.Services
             try
             {
 
-                var isStudentExist = _appDbContext.Student.FirstOrDefault(s => s.StudentId == studentId);
+                var isStudentExist = _appDbContext.Student
+                            .FirstOrDefault(s => s.StudentId == studentId);
 
                 if (isStudentExist == null)
                 {
@@ -334,24 +312,21 @@ namespace StudentCourseManagementAPI.Services
                     serviceResponse.IsSuccess = false;
                     return serviceResponse;
                 }
+
                 var enrollments = await _appDbContext.StudentCourse
                     .Where(sc => sc.StudentId == studentId)
                     .Include(sc => sc.Course)           
                     .AsNoTracking()                     
                     .ToListAsync();
 
-                if (!enrollments.Any())
-                {
-                    serviceResponse.Data = null;
-                    serviceResponse.Message = "No courses found for this student.";
-                    serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
-                    serviceResponse.IsSuccess = false;
-                    return serviceResponse;
-                }
+                serviceResponse.Data = enrollments
+                    .Select(sc => StudentCourseMapper.ToDto(sc))  
+                    .ToList();
 
-                var courseDtos = _mapper.Map<List<StudentCourseDto>>(enrollments);
+                serviceResponse.Message = "Courses retrieved successfully.";
+                serviceResponse.StatusCode = (int)HttpStatusCode.OK;
+                serviceResponse.IsSuccess = true;
 
-                serviceResponse.Data = courseDtos;
                 serviceResponse.Message = "Courses retrieved successfully";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -373,16 +348,7 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                if (studentId == Guid.Empty || 
-                    courseId == Guid.Empty)
-                {
-                    serviceResponse.Message = "StudentId and CourseId are required.";
-                    serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
-                    serviceResponse.IsSuccess = false;
-                    return serviceResponse;
-                }
-
-                var isStudentExist = _appDbContext.Student.FirstOrDefaultAsync(s => s.StudentId == studentId);
+                var isStudentExist = await _appDbContext.Student.FirstOrDefaultAsync(s => s.StudentId == studentId);
 
                 if (isStudentExist == null)
                 {
@@ -392,7 +358,8 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var isCourseExist = _appDbContext.Course.FirstOrDefaultAsync(c => c.CourseId == courseId);
+                var isCourseExist = await _appDbContext.Course
+                                        .FirstOrDefaultAsync(c => c.CourseId == courseId);
 
                 if (isCourseExist == null)
                 {
@@ -403,9 +370,7 @@ namespace StudentCourseManagementAPI.Services
                 }
 
                 var enrollment = await _appDbContext.StudentCourse
-                    .FirstOrDefaultAsync(sc =>
-                        sc.StudentId == studentId &&
-                        sc.CourseId == courseId);
+                                    .FirstOrDefaultAsync(sc => sc.StudentId == studentId && sc.CourseId == courseId);
 
                 if (enrollment == null)
                 {
@@ -432,5 +397,6 @@ namespace StudentCourseManagementAPI.Services
             }
             return serviceResponse;
         }
+
     }
 }

@@ -1,9 +1,10 @@
-﻿using AutoMapper;
+﻿using Azure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using StudentCourseManagementAPI.Data;
 using StudentCourseManagementAPI.DTO;
 using StudentCourseManagementAPI.Model;
+using StudentCourseManagementAPI.Profiles;
 using StudentCourseManagementAPI.Services.Interface;
 using System.Net;
 using System.Reflection;
@@ -14,37 +15,41 @@ namespace StudentCourseManagementAPI.Services
     public class StudentService : IStudentService
     {
         private readonly AppDbContext _appDbContext;
-        private readonly IMapper _mapper;
         private readonly ILogger<StudentService> _logger;
         private readonly IMemoryCache _cache;
 
-        public StudentService(AppDbContext appDbContext, IMapper mapper, ILogger<StudentService> logger, IMemoryCache cache)
+        public StudentService(AppDbContext appDbContext, ILogger<StudentService> logger, IMemoryCache cache)
         {
             _appDbContext = appDbContext;
-            _mapper = mapper;
             _logger = logger;
             _cache = cache;
         }
 
-        public async Task<ServiceResponse<StudentDto>> CreateStudentAsync(CreateStudentDto payload)
+        public async Task<ServiceResponse<StudentDto>> CreateStudentAsync(Guid userId, CreateStudentDto payload)
         {
             var serviceResponse = new ServiceResponse<StudentDto>();
 
             try
             {
-                if (string.IsNullOrWhiteSpace(payload.FirstName) ||
-                    string.IsNullOrWhiteSpace(payload.LastName) ||
-                    string.IsNullOrWhiteSpace(payload.MatricNo))
-                {
-                    serviceResponse.Message = "FirstName, LastName, and MatricNo are required.";
+                var isUserExist = await _appDbContext.Users
+                        .FirstOrDefaultAsync(u => u.UserId == userId);
+
+                if (isUserExist == null)
+                { 
+                    serviceResponse.Message = "User not found.";
                     serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
                     serviceResponse.IsSuccess = false;
                     return serviceResponse;
+
                 }
 
-                var isStudentExist = await _appDbContext.Student.FirstOrDefaultAsync(x => x.MatricNo == payload.MatricNo);
 
-                if (isStudentExist != null)
+                var MatricNo = payload.MatricNo.Trim();
+
+                var isMatricExist = await _appDbContext.Student
+                            .AnyAsync(x => x.MatricNo.Trim()  == MatricNo);
+
+                if (isMatricExist)
                 {
                     serviceResponse.Message = "Student with this matric number already exists.";
                     serviceResponse.StatusCode = (int)HttpStatusCode.BadRequest;
@@ -52,17 +57,22 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var student = _mapper.Map<Students>(payload);
-                student.StudentId = Guid.NewGuid();
-                student.CreatedAt = DateTime.UtcNow;
-                student.UpdatedAt = DateTime.UtcNow;
+                var student = Mappers.ToEntity(payload, userId);
 
                 await _appDbContext.Student.AddAsync(student);
                 await _appDbContext.SaveChangesAsync();
 
-                var studentDto = _mapper.Map<StudentDto>(student);
+                //var createdStudent = await _appDbContext.Student
+                //    .Include(s => s.User)
+                //    .Include(s => s.StudentCourse)
+                //        .ThenInclude(sc => sc.Course)
+                //    .FirstOrDefaultAsync(s => s.StudentId == student.StudentId);
 
-                serviceResponse.Data = studentDto;
+                for (int i = 1; i <= 10; i++)
+                    for (int j = 5; j <= 50; j += 5)
+                        _cache.Remove($"Students_Page{i}_Size{j}");
+
+                serviceResponse.Data = Mappers.ToDto(student);
                 serviceResponse.Message = "Student created successfully";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -93,7 +103,11 @@ namespace StudentCourseManagementAPI.Services
                 var totalCount = await _appDbContext.Student.CountAsync();
 
                 var students = await _appDbContext.Student
+                      .Include(s => s.User)              
+                    .Include(s => s.StudentCourse)
+                        .ThenInclude(sc => sc.Course)   
                     .AsNoTracking()
+                    .OrderBy(s => s.CreatedAt)
                     .Skip((pageNumber - 1) * pageSize)
                     .Take(pageSize)
                     .ToListAsync();
@@ -107,7 +121,7 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var studentDtos = _mapper.Map<List<StudentDto>>(students);
+                var studentDtos = students.Select(s => Mappers.ToDto(s)).ToList();
 
                 var result = new PaginatedResult<StudentDto>
                 {
@@ -121,9 +135,9 @@ namespace StudentCourseManagementAPI.Services
                 serviceResponse.Message = "Students record retrieved successfully.";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
-                return serviceResponse;
 
                 _cache.Set(cacheKey, serviceResponse, TimeSpan.FromMinutes(5));
+                return serviceResponse;
             }
             catch (Exception ex)
             {
@@ -142,8 +156,12 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                var student = await _appDbContext.Student.AsNoTracking().FirstOrDefaultAsync(x => x.StudentId == studentId);
-
+                var student = await _appDbContext.Student
+                                    .Include(s => s.User)               
+                                    .Include(s => s.StudentCourse)
+                                        .ThenInclude(sc => sc.Course)  
+                                    .AsNoTracking()
+                                    .FirstOrDefaultAsync(x => x.StudentId == studentId);
                 if (student == null)
                 {
                     serviceResponse.Data = null;
@@ -153,9 +171,7 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var studentDto = _mapper.Map<StudentDto>(student);
-
-                serviceResponse.Data = studentDto;
+                serviceResponse.Data = Mappers.ToDto(student);
                 serviceResponse.Message = "Students record retrieved successfully.";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -178,7 +194,9 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                var student = await _appDbContext.Student.FindAsync(studentId);
+                var student = await _appDbContext.Student
+                                .Include(s => s.User)
+                                .FirstOrDefaultAsync(x => x.StudentId == studentId);
 
                 if (student == null)
                 {
@@ -189,13 +207,15 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                _mapper.Map(payload, student);
+                Mappers.UpdateEntity(student, payload);
                 student.UpdatedAt = DateTime.UtcNow;
                 await _appDbContext.SaveChangesAsync();
 
-                var studentDto = _mapper.Map<StudentDto>(student);
+                for (int i = 1; i <= 10; i++)
+                    for (int j = 5; j <= 50; j += 5)
+                        _cache.Remove($"Students_Page{i}_Size{j}");
 
-                serviceResponse.Data = studentDto;
+                serviceResponse.Data = Mappers.ToDto(student);
                 serviceResponse.Message = "Students record updated successfully.";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;
@@ -218,7 +238,9 @@ namespace StudentCourseManagementAPI.Services
 
             try
             {
-                var student = await _appDbContext.Student.FirstOrDefaultAsync(x => x.StudentId == studentId);
+                var student = await _appDbContext.Student
+                            .Include(s => s.User)
+                            .FirstOrDefaultAsync(x => x.StudentId == studentId);
 
                 if (student == null)
                 {
@@ -229,12 +251,14 @@ namespace StudentCourseManagementAPI.Services
                     return serviceResponse;
                 }
 
-                var studentDto = _mapper.Map<StudentDto>(student);
-
                 _appDbContext.Student.Remove(student);
                 await _appDbContext.SaveChangesAsync();
 
-                serviceResponse.Data = studentDto;
+                for (int i = 1; i <= 10; i++)
+                    for (int j = 5; j <= 50; j += 5)
+                        _cache.Remove($"Students_Page{i}_Size{j}");
+
+                serviceResponse.Data = Mappers.ToDto(student);
                 serviceResponse.Message = "Students record deleted successfully.";
                 serviceResponse.StatusCode = (int)HttpStatusCode.OK;
                 serviceResponse.IsSuccess = true;

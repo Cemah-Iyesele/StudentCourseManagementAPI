@@ -12,8 +12,8 @@ using StudentCourseManagementAPI.Data;
 namespace StudentCourseManagementAPI.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20260226204118_AddUsers")]
-    partial class AddUsers
+    [Migration("20260305100559_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -46,8 +46,14 @@ namespace StudentCourseManagementAPI.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("CreditUnit")
                         .HasColumnType("int");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
 
                     b.Property<int>("Level")
                         .HasColumnType("int");
@@ -61,6 +67,8 @@ namespace StudentCourseManagementAPI.Migrations
 
                     b.HasKey("CourseId");
 
+                    b.HasIndex("CreatedByUserId");
+
                     b.ToTable("Course");
                 });
 
@@ -72,12 +80,22 @@ namespace StudentCourseManagementAPI.Migrations
                     b.Property<Guid>("CourseId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<DateTime>("EnrolledAt")
+                    b.Property<DateTime>("AssignedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("AssignedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("StudentId", "CourseId");
 
+                    b.HasIndex("AssignedByUserId");
+
                     b.HasIndex("CourseId");
+
+                    b.HasIndex("UserId");
 
                     b.ToTable("StudentCourse");
                 });
@@ -93,6 +111,9 @@ namespace StudentCourseManagementAPI.Migrations
 
                     b.Property<DateOnly>("DateOfBirth")
                         .HasColumnType("date");
+
+                    b.Property<DateTime>("DeletedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<string>("Department")
                         .IsRequired()
@@ -113,6 +134,9 @@ namespace StudentCourseManagementAPI.Migrations
                     b.Property<string>("Gender")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
 
                     b.Property<string>("LastName")
                         .IsRequired()
@@ -137,8 +161,86 @@ namespace StudentCourseManagementAPI.Migrations
                     b.ToTable("Student");
                 });
 
+            modelBuilder.Entity("StudentCourseManagementAPI.Model.User", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateOnly>("DateOfBirth")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Gender")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("MatricNo")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PhoneNo")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RefreshToken")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("RefreshTokenExpiry")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("StaffNo")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("StudentCourseManagementAPI.Model.Courses", b =>
+                {
+                    b.HasOne("StudentCourseManagementAPI.Model.User", "CreatedBy")
+                        .WithMany("Courses")
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedBy");
+                });
+
             modelBuilder.Entity("StudentCourseManagementAPI.Model.StudentCourses", b =>
                 {
+                    b.HasOne("StudentCourseManagementAPI.Model.User", "AssignedBy")
+                        .WithMany()
+                        .HasForeignKey("AssignedByUserId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("StudentCourseManagementAPI.Model.Courses", "Course")
                         .WithMany("StudentCourse")
                         .HasForeignKey("CourseId")
@@ -150,6 +252,12 @@ namespace StudentCourseManagementAPI.Migrations
                         .HasForeignKey("StudentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("StudentCourseManagementAPI.Model.User", null)
+                        .WithMany("StudentCourses")
+                        .HasForeignKey("UserId");
+
+                    b.Navigation("AssignedBy");
 
                     b.Navigation("Course");
 
@@ -164,6 +272,13 @@ namespace StudentCourseManagementAPI.Migrations
             modelBuilder.Entity("StudentCourseManagementAPI.Model.Students", b =>
                 {
                     b.Navigation("StudentCourse");
+                });
+
+            modelBuilder.Entity("StudentCourseManagementAPI.Model.User", b =>
+                {
+                    b.Navigation("Courses");
+
+                    b.Navigation("StudentCourses");
                 });
 #pragma warning restore 612, 618
         }

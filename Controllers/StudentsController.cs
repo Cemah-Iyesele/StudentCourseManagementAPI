@@ -20,7 +20,7 @@ namespace StudentCourseManagementAPI.Controllers
             _logger = logger;
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin")]
         [HttpPost("CreateStudent")]
         public async Task<IActionResult> CreateStudent([FromBody] CreateStudentDto createstudentDto)
         {
@@ -43,7 +43,21 @@ namespace StudentCourseManagementAPI.Controllers
                 });
             }
 
-            var serviceResponse = await _studentService.CreateStudentAsync(createstudentDto);
+            var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out Guid userId))
+            {
+                return Unauthorized(new ServiceResponse<CreateStudentDto>
+                {
+                    Data = null,
+                    Message = "Invalid or missing user ID",
+                    StatusCode = (int)HttpStatusCode.Unauthorized,
+                    IsSuccess = false
+                });
+            }
+
+
+            var serviceResponse = await _studentService.CreateStudentAsync(userId, createstudentDto);
 
             if (!serviceResponse.IsSuccess)
             {
@@ -59,7 +73,7 @@ namespace StudentCourseManagementAPI.Controllers
             return Ok(serviceResponse);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin")]
         [HttpGet("GetStudentsRecord")]
         public async Task<IActionResult> GetStudentsRecord([FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10)
         {
@@ -93,7 +107,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin, Student")]
         [HttpGet("GetStudentById/{studentId}")]
         public async Task<IActionResult> GetStudentById(Guid studentId)
         {
@@ -127,7 +141,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin, Admin")]
         [HttpPut("UpdateStudentRecord/{studentId}")]
         public async Task<IActionResult> UpdateStudentRecord(Guid studentId, [FromBody] UpdateStudentDto updateStudentDto)
         {
@@ -170,7 +184,7 @@ namespace StudentCourseManagementAPI.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "SuperAdmin")]
         [HttpDelete("DeleteStudentRecord/{studentId}")]
         public async Task<IActionResult> DeleteStudentRecord(Guid studentId)
         {
